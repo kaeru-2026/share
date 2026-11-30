@@ -42,6 +42,15 @@ button,select{font:inherit}
 .msg.in{flex-direction:row;align-items:flex-start;gap:6px}.msg.in .col{display:flex;flex-direction:column;min-width:0}
 #sheet .opt{display:flex;align-items:center;gap:12px;text-align:left;border-bottom:1px solid #f0f0f0}
 #sheet .opt.cur{background:#eef2ff}
+.pcb{flex:0 1 auto;max-width:36%}
+.tgrow .tgb{font-size:14px;padding:3px 10px 3px 3px;gap:6px;min-width:0}
+.tgrow .tgb::after{font-size:11px}
+.tgrow .cb{width:36px;height:36px;font-size:16px}
+.tgarrow{color:#aaa;font-size:18px;flex:none}
+.tgb .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sheet .sh{font-size:12px;color:#888;padding:10px 6px 4px;text-align:left}
+#sheet .opt small{display:block;font-size:11px;color:#999}
+#sheet .opt .dot{width:8px;height:8px;border-radius:50%;background:#ccc;margin-left:auto;flex:none}#sheet .opt .dot.on{background:#22a35a}
 #scan{position:fixed;inset:0;background:#000;z-index:70;display:flex;flex-direction:column;color:#fff}
 #scan .st1{display:flex;align-items:center;gap:6px;padding:calc(env(safe-area-inset-top) + 8px) 10px 8px;flex-wrap:wrap}
 #scan .chip{background:rgba(255,255,255,.15);border:0;color:#fff;border-radius:99px;padding:6px 12px;font-size:13px}
@@ -155,7 +164,7 @@ body.menu #menu{transform:none}body.menu #shade{display:block}
 <body>
 <div class="top">
   <div class="bar1"><button id="menuBtn" class="ham">☰</button><b>画像シェア</b><span id="st" class="st">未接続</span><button id="reloadBtn" class="hb" title="ページを更新">↻</button></div>
-  <div class="tgrow"><button id="tgBtn" class="tgb"></button><button id="callA" class="cb" title="音声通話">📞</button><button id="callV" class="cb" title="ビデオ通話">📹</button></div>
+  <div class="tgrow"><button id="pcBtn" class="tgb pcb"></button><span class="tgarrow">›</span><button id="tgBtn" class="tgb"></button><button id="callA" class="cb" title="音声通話">📞</button><button id="callV" class="cb" title="ビデオ通話">📹</button></div>
 </div>
 
 <div id="timeline"></div>
@@ -314,7 +323,7 @@ function log(t){const d=document.createElement('div');d.textContent=new Date().t
 const norm=s=>(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const curPc=()=>pcs.find(x=>x.code===curCode);
 const isOk=()=>conn&&conn.open&&conn.ok;
-function savePcs(){ls.set('rs_pcs',pcs);ls.set('rs_cur',curCode);renderPcs()}
+function savePcs(){ls.set('rs_pcs',pcs);ls.set('rs_cur',curCode);renderPcs();if($('#pcBtn'))renderTarget()}
 
 /* ---------- DB ---------- */
 let dbp;
@@ -337,15 +346,31 @@ function tgInfo(v){const pc=curPc()||{};if(v==='pc')return{name:pc.name||'PC',av
 function renderTarget(){
   if(target!=='pc'&&target!=='all'&&!others.some(o=>o.id===target))target=others.length||!isOk()?target:'pc';
   if(isOk()&&target!=='pc'&&target!=='all'&&!others.some(o=>o.id===target))target='pc';
-  const b=$('#tgBtn'),t=tgInfo(target);b.innerHTML='';b.appendChild(t.av);const n=document.createElement('span');n.className='n';n.textContent=t.name;b.appendChild(n);
+  const p=curPc()||{},pb=$('#pcBtn');pb.innerHTML='';
+  const pav=avatarEl(p.avatar||'',p.name||'PC',30);if(!isOk())pav.classList.add('off');pb.appendChild(pav);
+  const pn=document.createElement('span');pn.className='n';pn.textContent=p.name||'PC未登録';pb.appendChild(pn);
+  const b=$('#tgBtn');b.innerHTML='';
+  if(target==='pc'){const n=document.createElement('span');n.className='n';n.textContent='PCあて';n.style.color='#888';b.appendChild(n)}
+  else{const t=tgInfo(target);b.appendChild(t.av);const n=document.createElement('span');n.className='n';n.textContent=t.name;b.appendChild(n)}
 }
-$('#tgBtn').onclick=()=>{
-  const s=$('#sheet');s.innerHTML='';
-  const opt=(v)=>{const t=tgInfo(v),b=document.createElement('button');b.className='opt'+(v===target?' cur':'');t.av.style.width=t.av.style.height='40px';b.append(t.av,document.createTextNode(t.name));b.onclick=()=>{target=v;ls.set('rs_tg',v);closeSheet();renderTarget()};s.appendChild(b)};
-  opt('pc');others.forEach(o=>opt(o.id));if(others.length)opt('all');
-  const c=document.createElement('button');c.textContent='キャンセル';c.onclick=closeSheet;s.appendChild(c);
-  s.classList.add('open');$('#sheetShade').style.display='block';
-};
+function openSheet(build){const s=$('#sheet');s.innerHTML='';build(s);const c=document.createElement('button');c.textContent='キャンセル';c.onclick=closeSheet;s.appendChild(c);s.classList.add('open');$('#sheetShade').style.display='block'}
+const optBtn=(s,av,name,sub,cur,on,fn)=>{const b=document.createElement('button');b.className='opt'+(cur?' cur':'');av.style.width=av.style.height='40px';const t=document.createElement('span');t.textContent=name;if(sub){const sm=document.createElement('small');sm.textContent=sub;t.appendChild(sm)}b.append(av,t);if(on!==null){const d=document.createElement('span');d.className='dot'+(on?' on':'');b.appendChild(d)}b.onclick=()=>{closeSheet();fn()};s.appendChild(b)};
+/* ① 接続先PCの切り替え（選ぶとそのPCあてになる） */
+$('#pcBtn').onclick=()=>openSheet(s=>{
+  const h=document.createElement('div');h.className='sh';h.textContent='接続先のPC（選ぶとそのPCに接続して、PCあてに送ります）';s.appendChild(h);
+  pcs.forEach(p=>{const cur=p.code===curCode;optBtn(s,avatarEl(p.avatar||'',p.name||'PC',40),p.name||'PC',cur?(isOk()?'接続中':'接続しています…'):'タップで切り替え',cur,cur?isOk():null,()=>{target='pc';ls.set('rs_tg','pc');if(!cur){curCode=p.code;savePcs();connect()}renderTarget()})});
+  optBtn(s,avatarEl('','＋',40),'＋ PCを追加','QRコードまたは10桁のコード',false,null,()=>{closePanels();$('#p-pcs').classList.add('open');$('#addBox').hidden=false});
+});
+/* ② 送信先（接続中のPC経由で届く端末） */
+$('#tgBtn').onclick=()=>openSheet(s=>{
+  const p=curPc()||{};
+  const h=document.createElement('div');h.className='sh';h.textContent='送信先（'+(p.name||'PC')+' 経由）';s.appendChild(h);
+  const pick=v=>()=>{target=v;ls.set('rs_tg',v);renderTarget()};
+  optBtn(s,avatarEl(p.avatar||'',p.name||'PC',40),(p.name||'PC')+'（このPC）',null,target==='pc',null,pick('pc'));
+  others.forEach(o=>{const av=avatarEl(o.avatar||'',o.name,40);optBtn(s,av,o.name,o.online?null:'オフライン（PCが預かって後で届けます）',target===o.id,!!o.online,pick(o.id))});
+  if(others.length)optBtn(s,groupAv(40),'全員',null,target==='all',null,pick('all'));
+  if(!others.length){const n=document.createElement('div');n.className='sh';n.textContent='このPCに登録されているほかの端末はありません';s.appendChild(n)}
+});
 const toLabel=v=>{if(v==='pc')return(curPc()||{}).name||'PC';if(v==='all')return'全員';const o=others.find(x=>x.id===v);return o?o.name:'端末'};
 
 /* ---------- PC一覧 ---------- */
