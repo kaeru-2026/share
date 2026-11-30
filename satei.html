@@ -1048,7 +1048,7 @@ $('#drafts').addEventListener('click', async (e) => {
   const card = e.target.closest('.draft');
   if (card && card.dataset.d !== curDraftId && !e.target.closest('textarea')) { curDraftId = card.dataset.d; if (!t) { renderDrafts(); return; } }
   if (!t) return;
-  if (t.dataset.cam) { openCamera(t.dataset.cam); return; }
+  if (t.dataset.cam) { if (camCfg.hq) $('#camNative').click(); openCamera(t.dataset.cam); return; }
   if (t.dataset.lib) { pickFor = t.dataset.lib; $('#lib').click(); return; }
   if (t.dataset.x) { const [id, k] = t.dataset.x.split(':'); const d = jobs.get(id); d.images.splice(+k, 1); await db.put(d); renderDrafts(); return; }
   if (t.dataset.w) { const [id, k] = t.dataset.w.split(':'); const d = jobs.get(id); d.work = k; await db.put(d); renderDrafts(); return; }
@@ -1066,7 +1066,7 @@ $('#cam').onchange = (e) => { addPhotos(e.target.files); e.target.value = ''; };
 $('#lib').onchange = (e) => { addPhotos(e.target.files); e.target.value = ''; };
 // 下の操作：＋商品・撮影・写真（今の商品に追加）
 $('#bAdd').onclick = async () => { const last = draftList().pop(); const d = last && !last.images.length ? last : await newDraft(); curDraftId = d.id; renderDrafts(); $(`.draft[data-d="${d.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
-$('#bCam').onclick = async () => { const d = curDraft() || (await newDraft()); openCamera(d.id); };
+$('#bCam').onclick = async () => { if (camCfg.hq) $('#camNative').click(); const d = curDraft() || (await newDraft()); openCamera(d.id); };
 $('#bLib').onclick = async () => { const d = curDraft() || (await newDraft()); pickFor = d.id; $('#lib').click(); };
 
 // 相場検索のオン・オフ
@@ -1224,8 +1224,10 @@ $('#camVideo').addEventListener('loadedmetadata', placeBox);
 $('#camHq').onclick = async () => {
   if (camBusy) return;
   camCfg.hq = !camCfg.hq; saveCam(); drawAsp();
+  // 押したらすぐiPhoneのカメラを開く（iPhoneは、押した直後でないとカメラを開けない）
+  if (camCfg.hq) $('#camNative').click();
   try { await startStream(); } catch { toast('カメラを切り替えられませんでした'); }
-  toast(camCfg.hq ? '高画質：シャッターを押すとiPhoneのカメラが開きます（ズーム・接写もできます）' : 'このページのカメラに戻しました', 2200);
+  if (!camCfg.hq) toast('このページのカメラに戻しました', 1800);
 };
 function camTitle() { const i = draftList().findIndex((d) => d.id === camDraft?.id); return `商品 ${i + 1}`; }
 function drawCam() {
@@ -1651,23 +1653,28 @@ function showApprove(d) {
   const ind = document.createElement('div');
   ind.id = 'ptr'; ind.innerHTML = '<span class="ar">↓</span><span class="tx">引っ張って更新</span>';
   document.body.appendChild(ind);
-  let y0 = 0, d = 0, on = false;
+  let y0 = 0, x0 = 0, d = 0, on = false, lastScroll = 0;
+  addEventListener('scroll', () => (lastScroll = Date.now()), { passive: true });
+  const DEAD = 40, READY = 80; // 40px引くまでは反応しない。そこから約200px引いて「離すと更新」
   const blocked = () => document.querySelector('.sheet:not([hidden]), #camv:not([hidden]), #qrv:not([hidden]), .apv') || !$('#main') || $('#main').hidden;
   document.addEventListener('touchstart', (e) => {
     on = false;
     if (e.touches.length !== 1 || blocked() || (document.scrollingElement || document.documentElement).scrollTop > 0) return;
     if (e.target.closest('.bbar, input, textarea, select')) return;
-    y0 = e.touches[0].clientY; d = 0; on = true;
+    if (Date.now() - lastScroll < 400) return; // スクロールの勢いで上に着いた直後は反応しない
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; d = 0; on = true;
   }, { passive: true });
   document.addEventListener('touchmove', (e) => {
     if (!on) return;
     d = e.touches[0].clientY - y0;
-    if (d <= 0 || (document.scrollingElement || document.documentElement).scrollTop > 0) { ind.style.height = '0'; ind.classList.remove('show'); if (d < 0) on = false; return; }
+    const dx = Math.abs(e.touches[0].clientX - x0);
+    if (d < 0 || dx > 30 || (document.scrollingElement || document.documentElement).scrollTop > 0) { ind.style.height = '0'; ind.classList.remove('show', 'ready'); on = false; return; }
+    if (d < DEAD) return; // 少し引いただけでは反応しない
     e.preventDefault();
-    const h = Math.min(90, d * 0.5);
+    const h = Math.min(100, (d - DEAD) * 0.4);
     ind.style.transition = 'none'; ind.style.height = h + 'px'; ind.classList.add('show');
-    ind.classList.toggle('ready', h >= 60);
-    ind.querySelector('.tx').textContent = h >= 60 ? '離すと更新' : '引っ張って更新';
+    ind.classList.toggle('ready', h >= READY);
+    ind.querySelector('.tx').textContent = h >= READY ? '離すと更新' : 'もっと引っ張ると更新';
   }, { passive: false });
   document.addEventListener('touchend', async () => {
     if (!on) return; on = false;
