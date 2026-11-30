@@ -11,6 +11,9 @@
 <title>AI査定</title>
 <style>
 [hidden]{display:none!important}
+#ptr{position:fixed;left:0;right:0;top:0;height:0;overflow:hidden;z-index:15;display:flex;align-items:flex-end;justify-content:center;gap:6px;padding-bottom:10px;font-size:13px;color:#666;background:linear-gradient(#eef3fb,rgba(238,243,251,.9));pointer-events:none}
+#ptr .ar{display:inline-block;transition:transform .2s}#ptr.ready .ar{transform:rotate(180deg)}#ptr.busy .ar{animation:sp .8s linear infinite}
+.sv-tbl tr.clk td{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.sv-tbl tr.hold td{background:#dce9ff!important;transition:background .6s}
 .rdimgs{display:flex;gap:6px;flex-wrap:wrap}.rdimgs .t{position:relative;width:64px;height:64px}.rdimgs img{width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #ddd}.rdimgs .t.old img{opacity:.55}
 .rdimgs .t button{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:11px;border:0;background:#d32f2f;color:#fff;font-size:12px;padding:0;line-height:22px}
 .apv{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:90;display:flex;align-items:flex-end;justify-content:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}
@@ -101,6 +104,8 @@ textarea{min-height:64px;resize:vertical}
 .camv .lens button{pointer-events:auto;min-width:44px;height:44px;border-radius:22px;padding:0 12px;background:rgba(0,0,0,.55);color:#fff;font-size:13px;font-weight:600;border:0}
 .camv .lens button.on{background:rgba(0,0,0,.75);color:#ffd60a;box-shadow:inset 0 0 0 2px #ffd60a}
 .camv .lens button:disabled{opacity:.5}
+.camv .nat{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;background:#1c1c1e}.camv .nat .ic{font-size:44px}.camv .nat b{font-size:16px;margin:6px 0}.camv .nat p{font-size:12.5px;opacity:.8;line-height:1.7;margin:4px 0 0}
+.camv .cbox video{transition:transform .2s}
 .camv .cinfo{position:absolute;top:6px;left:0;right:0;text-align:center;font-size:11px;opacity:.7;pointer-events:none}
 .camv .ct{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px}
 .camv .ct b{font-size:15px}
@@ -259,6 +264,9 @@ body{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
       <h2>査定結果の価格</h2>
       <select id="basisSel"><option value="excl">送料別（ヤフオクの落札価格の基準）</option><option value="incl">送料込み（送料を足して表示）</option></select>
       <label class="hint" style="display:block;margin-top:10px">海外の相場（eBay・中国）</label>
+      <label class="hint" style="display:block;margin-top:10px">相場表の状態を変える方法（詳細の「状態別の相場表」）</label>
+      <select id="condSel"><option value="confirm">タップ → 確認メッセージで変更</option><option value="press">長押しで、すぐ変更（強く押せるiPhoneは強く押す）</option></select>
+      <label class="hint" style="display:block;margin-top:10px">海外の相場（eBay・中国）</label>
       <select id="ovSel"><option value="1">AIに聞いて詳細に表示する</option><option value="0">聞かない・表示しない</option></select>
       <p class="hint" id="costInfo"></p>
     </div>
@@ -293,7 +301,7 @@ body{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
     <div class="crow" id="camAsp"></div>
     <button id="camHq" class="cc hq">高画質</button>
   </div>
-  <div class="cvw" id="camVw"><div class="cbox" id="camBox"><video id="camVideo" playsinline muted autoplay></video><div id="camFlash" class="flash"></div></div>
+  <div class="cvw" id="camVw"><div class="cbox" id="camBox"><video id="camVideo" playsinline muted autoplay></video><div class="nat" id="camNat" hidden><div class="ic">📷</div><b>iPhoneのカメラで撮影します</b><p>下の白いシャッターを押すと、iPhoneのカメラが開きます。<br>ズーム・接写・ピント合わせ（画面をタップ）は、iPhoneのカメラでできます。<br>撮ったら「写真を使用」を押してください。</p></div><div id="camFlash" class="flash"></div></div>
     <div class="lens" id="lensRow"></div><div class="cinfo" id="camInfo"></div></div>
   <div class="cb">
     <div id="camChips"></div>
@@ -307,6 +315,7 @@ body{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
   </div>
 </div>
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
+<input type="file" id="camNative" accept="image/*" capture="environment" hidden>
 <input type="file" id="lib" accept="image/*" multiple hidden>
 <div id="toast" class="toast" hidden></div>
 
@@ -600,7 +609,7 @@ body{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
       }
       t += '</tbody></table>';
       const notes = [basisNote];
-      if (opt.condClick) notes.unshift(`<b>状態をタップすると</b>、その状態のおすすめ価格に書き換えて表示します${c.changed && c.ai ? `（AIの判定は「${esc(c.ai.label)}」）` : ''}。`);
+      if (opt.condClick) notes.unshift(`<b>${opt.condMode === 'press' ? '状態を長押しすると' : '状態をタップ（クリック）すると'}</b>、その状態のおすすめ価格に書き換えて表示します${c.changed && c.ai ? `（AIの判定は「${esc(c.ai.label)}」）` : ''}。`);
       if (aiOnly) notes.push('相場検索オフ：ヤフオク・メルカリは調べず、AIの知識だけで推定した価格です。');
       else if (mk.ok) notes.push(`「売れた実績」は ${[mk.yahooN ? `ヤフオク落札（過去180日）${mk.yahooN}件` : '', mk.mercariN ? `メルカリ売り切れ${mk.mercariN}件` : ''].filter(Boolean).join('・')} から、部品・まとめ売り・極端な値を除いて計算（メルカリは送料込みのため1割引で換算）。件数が少ない状態は、ほかの状態の価格から比率で計算しています。`);
       else notes.push(`売れた実績を取得できなかったため、AIの推定だけで作っています${mk.error ? `（${esc(mk.error)}）` : ''}。`);
@@ -1092,7 +1101,7 @@ let camStream = null, camShots = [], camDraft = null;
 const camUrls = new Map();
 // カメラの設定（次回も同じ）：写真の形・高画質モード・レンズ
 const ASPECTS = [['full', 'そのまま', 0], ['1:1', 'スクエア', 1], ['4:3', '横 4:3', 4 / 3], ['3:4', '縦 3:4', 3 / 4], ['16:9', '横 16:9', 16 / 9]];
-const camCfg = Object.assign({ aspect: 'full', hq: false, lens: '' }, ls.get('as_cam') || {});
+const camCfg = Object.assign({ aspect: 'full', hq: false, lens: '', macro: false }, ls.get('as_cam') || {});
 const saveCam = () => ls.set('as_cam', camCfg);
 let camTrack = null, camBusy = false, lenses = [], lensTried = false;
 // レンズの名前（iPhoneのカメラ名から）。「自動」はiPhoneが距離に合わせてレンズを切り替える（近くは接写）
@@ -1121,8 +1130,9 @@ async function listLenses() {
 // 高画質なら、そのレンズで出せるいちばん大きいサイズを順に試す
 async function getCam(id) {
   const base = id ? { deviceId: { exact: id } } : { facingMode: { ideal: 'environment' } };
-  const ladder = camCfg.hq
-    ? [{ width: { ideal: 4032 }, height: { ideal: 3024 } }, { width: { ideal: 3840 }, height: { ideal: 2160 } }, { width: { ideal: 1920 }, height: { ideal: 1440 } }, {}]
+  // 接写は真ん中を切り抜くので、大きいサイズで受け取る
+  const ladder = camCfg.macro
+    ? [{ width: { ideal: 3264 }, height: { ideal: 2448 } }, { width: { ideal: 1920 }, height: { ideal: 1440 } }, {}]
     : [{ width: { ideal: 1920 }, height: { ideal: 1440 } }, {}];
   let last;
   for (const t of ladder) { try { return await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...base, ...t } }); } catch (e) { last = e; } }
@@ -1134,6 +1144,9 @@ async function startStream() {
     // iPhoneは2つのカメラを同時に開けないので、先に止めてから開く
     camStream?.getTracks().forEach((t) => t.stop()); camStream = null;
     const vid = $('#camVideo'); vid.srcObject = null;
+    // 高画質：このページのカメラは使わず、iPhoneのカメラで撮る
+    $('#camNat').hidden = !camCfg.hq; vid.hidden = camCfg.hq;
+    if (camCfg.hq) { camTrack = null; drawLens(); return; }
     if (!lensTried) { lensTried = true; await listLenses(); if (!lenses.length) { const tmp = await getCam(''); tmp.getTracks().forEach((t) => t.stop()); await listLenses(); } } // カメラの名前は、一度カメラを許可したあとでないと分からない
     let id = camCfg.lens && lenses.some((l) => l.id === camCfg.lens) ? camCfg.lens : '';
     if (!id) id = (lenses.find((l) => l.kind[0] === 'auto') || lenses.find((l) => l.kind[0] === 'wide') || {}).id || ''; // 最初は「自動」（近くもピントが合う）
@@ -1161,14 +1174,24 @@ async function openCamera(draftId) {
   requestAnimationFrame(placeBox);
 }
 function drawLens() {
+  if (camCfg.hq) { $('#lensRow').innerHTML = ''; $('#camInfo').textContent = '高画質：iPhoneのカメラで撮影'; setTimeout(placeBox, 100); return; }
   const set = camTrack?.getSettings?.() || {};
-  $('#lensRow').innerHTML = lenses.length > 1 ? lenses.map((l) => `<button class="${l.id === set.deviceId ? 'on' : ''}" data-lens="${esc(l.id)}">${l.kind[1]}</button>`).join('') : '';
+  $('#lensRow').innerHTML = (lenses.length > 1 ? lenses.map((l) => `<button class="${l.id === set.deviceId ? 'on' : ''}" data-lens="${esc(l.id)}">${l.kind[1]}</button>`).join('') : '')
+    + `<button class="${camCfg.macro ? 'on' : ''}" data-macro="1">🔍 接写</button>`;
+  $('#camVideo').style.transform = camCfg.macro ? 'scale(2)' : '';
   const cur = lenses.find((l) => l.id === set.deviceId);
-  $('#camInfo').textContent = `${set.width && set.height ? Math.max(set.width, set.height) + '×' + Math.min(set.width, set.height) : ''}${lenses.length <= 1 ? '　このiPhoneではレンズを切り替えられません' : ''}${cur?.kind[0] === 'auto' ? '　自動：近くは接写に切り替わります' : cur?.kind[0] === 'uw' ? '　超広角：近づいて接写できます' : ''}`;
+  $('#camInfo').textContent = `${set.width && set.height ? Math.max(set.width, set.height) + '×' + Math.min(set.width, set.height) : ''}${camCfg.macro ? '　接写：20cmほど離してピントを合わせると、真ん中を2倍で撮ります' : lenses.length <= 1 ? '　このiPhoneではレンズを切り替えられません' : ''}${cur?.kind[0] === 'auto' ? '　自動：近くは接写に切り替わります' : cur?.kind[0] === 'uw' ? '　超広角：近づいて接写できます' : ''}`;
   setTimeout(placeBox, 200);
 }
 let lensWant = '';
 $('#lensRow').onclick = async (e) => {
+  if (e.target.closest('[data-macro]')) { // 接写：離れてピントを合わせ、真ん中を大きく切り抜く（どのiPhoneでも使える）
+    if (camBusy) return;
+    camCfg.macro = !camCfg.macro; saveCam();
+    try { await startStream(); } catch { toast('カメラを切り替えられませんでした'); }
+    toast(camCfg.macro ? '接写：近づきすぎずに（20cmほど）ピントを合わせてください。真ん中を2倍で撮ります' : '接写をやめました', 2200);
+    return;
+  }
   const b = e.target.closest('[data-lens]'); if (!b) return;
   lensWant = b.dataset.lens;
   $('#lensRow').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
@@ -1202,7 +1225,7 @@ $('#camHq').onclick = async () => {
   if (camBusy) return;
   camCfg.hq = !camCfg.hq; saveCam(); drawAsp();
   try { await startStream(); } catch { toast('カメラを切り替えられませんでした'); }
-  toast(camCfg.hq ? '高画質：大きいサイズで撮影します' : '標準の画質に戻しました', 1800);
+  toast(camCfg.hq ? '高画質：シャッターを押すとiPhoneのカメラが開きます（ズーム・接写もできます）' : 'このページのカメラに戻しました', 2200);
 };
 function camTitle() { const i = draftList().findIndex((d) => d.id === camDraft?.id); return `商品 ${i + 1}`; }
 function drawCam() {
@@ -1237,23 +1260,45 @@ $('#camGo').onclick = async () => {
   toast('査定へ送りました。続けて次の商品を撮影できます', 2200);
 };
 $('#camShut').onclick = async () => {
+  if ((camDraft?.images.length || 0) + camShots.length >= 10) return toast('1つの商品の写真は10枚までです。「＋次の商品」で続けて撮れます');
+  if (camCfg.hq) { $('#camNative').click(); return; } // 高画質：iPhoneのカメラを開く
   const v = $('#camVideo');
   if (!v.videoWidth) return;
-  if ((camDraft?.images.length || 0) + camShots.length >= 10) return toast('1つの商品の写真は10枚までです。「＋次の商品」で続けて撮れます');
   const f = $('#camFlash'); f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
   // 写真の形（スクエアなど）に合わせて、真ん中から切り抜く（画面に映っている範囲と同じ）
-  let sw = v.videoWidth, sh = v.videoHeight;
+  const mz = camCfg.macro ? 2 : 1; // 接写は真ん中を2倍
+  let sw = v.videoWidth / mz, sh = v.videoHeight / mz;
   const r = aspRatio();
   if (r) { if (sw / sh > r) sw = sh * r; else sh = sw / r; }
   const sx = (v.videoWidth - sw) / 2, sy = (v.videoHeight - sh) / 2;
-  const M = camCfg.hq ? 4032 : 1600;
+  const M = camCfg.macro ? 2048 : 1600;
   const s = Math.min(1, M / Math.max(sw, sh));
   const c = document.createElement('canvas');
   c.width = Math.round(sw * s); c.height = Math.round(sh * s);
   c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  const b = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', camCfg.hq ? 0.93 : 0.88));
+  const b = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', camCfg.macro ? 0.92 : 0.88));
   if (b) camShots.push(b);
   drawCam();
+};
+// 高画質：iPhoneのカメラで撮った写真を、選んだ形に切り抜いて入れる
+$('#camNative').onchange = async (e) => {
+  const f = e.target.files?.[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    let bmp;
+    try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch { bmp = await createImageBitmap(f); }
+    let sw = bmp.width, sh = bmp.height;
+    const r = aspRatio();
+    if (r) { if (sw / sh > r) sw = sh * r; else sh = sw / r; }
+    const s = Math.min(1, 3024 / Math.max(sw, sh));
+    const c = document.createElement('canvas');
+    c.width = Math.round(sw * s); c.height = Math.round(sh * s);
+    c.getContext('2d').drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, c.width, c.height);
+    const b = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', 0.92));
+    if (b) camShots.push(b);
+    const fl = $('#camFlash'); fl.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('on')));
+    drawCam();
+  } catch { toast('写真を読み込めませんでした'); }
 };
 async function saveShots() {
   if (!camDraft || !camShots.length) return;
@@ -1461,13 +1506,14 @@ function openSheet(id) {
   $('#sheet').scrollTop = 0;
 }
 // 状態をあとから変える（相場表の状態をタップ）。PCの記録にも反映
-function changeCond(j, key) {
+function changeCond(j, key, ask = true) {
   if (!j?.result || key === j.result.condition?.key) return;
   const lbl = SateiView.COND.find((c) => c[0] === key)?.[1] || '';
   const ai = j.result.condition?.ai?.key === key;
-  if (!confirm(ai ? `状態をAIの判定「${lbl}」に戻しますか？\nおすすめ価格も、AIが決めた価格に戻ります。` : `状態を「${lbl}」に変更しますか？\nおすすめ価格を、この状態の相場の価格に書き換えて表示します。`)) return;
+  if (ask && !confirm(ai ? `状態をAIの判定「${lbl}」に戻しますか？\nおすすめ価格も、AIが決めた価格に戻ります。` : `状態を「${lbl}」に変更しますか？\nおすすめ価格を、この状態の相場の価格に書き換えて表示します。`)) return;
   j.result = SateiView.applyCond(j.result, key);
-  save(j); renderSheet(); render();
+  const y = $('#sheet').scrollTop;
+  save(j); renderSheet(); render(); $('#sheet').scrollTop = y;
   if (ok) try { conn.send({ t: 'condSet', id: j.id, key }); } catch {}
   toast(`状態を「${lbl}」にしました`);
 }
@@ -1478,11 +1524,11 @@ function renderSheet(fresh) {
   let h = `<div class="imgs">${sheetUrls.map((u) => `<img src="${u}" alt="">`).join('')}</div>`;
   if (j.extra) h += `<p class="hint" style="font-size:13px;color:#444"><b>追加の情報</b>　${esc(j.extra)}</p>`;
   if (j.work || j.note || j.cond) h += `<p class="hint" style="font-size:13px;color:#444">${j.cond ? `<b>${esc(SateiView.COND.find((c) => c[0] === j.cond)?.[1] || '')}</b>　` : ''}${j.work ? `<b>${esc(WL[j.work] || '')}</b>　` : ''}${esc(j.note || '')}</p>`;
-  if (j.state === 'done') h += SateiView.render(j.result, { basis: sheetBasis, condClick: true });
+  if (j.state === 'done') h += SateiView.render(j.result, { basis: sheetBasis, condClick: true, condMode: condMode() });
   else if (j.state === 'err') h += `<div class="prog err">${esc(j.error)}</div>`;
   else h += `<div class="prog"><span class="spin"></span>${esc(j.state === 'unsent' ? 'PCにつながったら送ります' : j.msg || '査定待ち')}\n\n${j.mode === 'ai' ? 'PCのAIが画像から商品と価格を調べています。' : 'PCのAIが画像を調べ、ヤフオク・メルカリの売れた価格を集めています。'}1件あたり1〜3分ほどかかります。この画面を閉じても、次に開いたときに結果が届きます。</div>`;
   $('#sheetBody').innerHTML = h;
-  $('#sheetBody').querySelectorAll('tr[data-cond]').forEach((tr) => (tr.onclick = () => changeCond(j, tr.dataset.cond)));
+  bindCond($('#sheetBody'), j);
   let b = '';
   if (['run', 'wait', 'sending'].includes(j.state)) b += '<button class="ghost sm danger" id="sCancel">取り消し</button>';
   if ((j.state === 'done' || j.state === 'err') && !j.shared) b += `<button class="ghost sm" id="sRedo">もう一度査定</button>`;
@@ -1561,6 +1607,104 @@ function showApprove(d) {
   try { navigator.vibrate?.(200); } catch {}
 }
 
+// ---------------- 詳細などの画面：右へスライドで戻る ----------------
+(() => {
+  let sh = null, x0 = 0, y0 = 0, dx = 0, drag = false;
+  const noSwipe = '.imgs, .rdimgs, .sv-tbl, input, textarea, select, .crow, .buyBox, table';
+  document.addEventListener('touchstart', (e) => {
+    const s = e.target.closest('.sheet');
+    if (!s || s.hidden || e.touches.length !== 1) { sh = null; return; }
+    const t = e.touches[0];
+    // 横に動く部分（画像の並び・表など）は、画面の左端から始めたときだけ
+    if (e.target.closest(noSwipe) && t.clientX > 30) { sh = null; return; }
+    sh = s; x0 = t.clientX; y0 = t.clientY; dx = 0; drag = false;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!sh) return;
+    const t = e.touches[0], mx = t.clientX - x0, my = t.clientY - y0;
+    if (!drag) {
+      if (Math.abs(my) > 12 && Math.abs(my) > Math.abs(mx)) { sh = null; return; } // 縦のスクロール
+      if (mx > 12 && mx > Math.abs(my) * 1.5) { drag = true; sh.style.transition = 'none'; }
+      else return;
+    }
+    dx = Math.max(0, mx);
+    sh.style.transform = `translateX(${dx}px)`;
+    sh.style.boxShadow = '-8px 0 24px rgba(0,0,0,.15)';
+    e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('touchend', () => {
+    if (!sh || !drag) { sh = null; return; }
+    const s = sh; sh = null;
+    s.style.transition = 'transform .2s ease';
+    if (dx > Math.min(110, innerWidth * 0.28)) {
+      s.style.transform = `translateX(${innerWidth}px)`;
+      setTimeout(() => { s.querySelector('.bar button')?.click(); s.style.transition = s.style.transform = s.style.boxShadow = ''; }, 190);
+    } else {
+      s.style.transform = 'translateX(0)';
+      setTimeout(() => { s.style.transition = s.style.transform = s.style.boxShadow = ''; }, 210);
+    }
+  });
+})();
+
+// ---------------- 一覧：画面を下へ引っ張って更新 ----------------
+(() => {
+  const ind = document.createElement('div');
+  ind.id = 'ptr'; ind.innerHTML = '<span class="ar">↓</span><span class="tx">引っ張って更新</span>';
+  document.body.appendChild(ind);
+  let y0 = 0, d = 0, on = false;
+  const blocked = () => document.querySelector('.sheet:not([hidden]), #camv:not([hidden]), #qrv:not([hidden]), .apv') || !$('#main') || $('#main').hidden;
+  document.addEventListener('touchstart', (e) => {
+    on = false;
+    if (e.touches.length !== 1 || blocked() || (document.scrollingElement || document.documentElement).scrollTop > 0) return;
+    if (e.target.closest('.bbar, input, textarea, select')) return;
+    y0 = e.touches[0].clientY; d = 0; on = true;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!on) return;
+    d = e.touches[0].clientY - y0;
+    if (d <= 0 || (document.scrollingElement || document.documentElement).scrollTop > 0) { ind.style.height = '0'; ind.classList.remove('show'); if (d < 0) on = false; return; }
+    e.preventDefault();
+    const h = Math.min(90, d * 0.5);
+    ind.style.transition = 'none'; ind.style.height = h + 'px'; ind.classList.add('show');
+    ind.classList.toggle('ready', h >= 60);
+    ind.querySelector('.tx').textContent = h >= 60 ? '離すと更新' : '引っ張って更新';
+  }, { passive: false });
+  document.addEventListener('touchend', async () => {
+    if (!on) return; on = false;
+    const go = ind.classList.contains('ready');
+    ind.style.transition = 'height .2s';
+    if (!go) { ind.style.height = '0'; ind.classList.remove('show'); return; }
+    ind.classList.remove('ready'); ind.classList.add('busy');
+    ind.querySelector('.tx').textContent = '更新中…'; ind.style.height = '56px';
+    await refreshAll();
+    setTimeout(() => { ind.style.height = '0'; ind.classList.remove('show', 'busy'); }, 500);
+  });
+})();
+async function refreshAll() {
+  if (ok && conn?.open) { try { await flush(); } catch {} toast('更新しました（PCと同期）', 1500); }
+  else { retry(0); toast('PCにつなぎ直しています…', 1800); }
+  render(); renderDrafts();
+}
+
+// ---------------- 状態の変え方（確認メッセージ／長押し） ----------------
+const condMode = () => (ls.get('as_condMode') === 'press' ? 'press' : 'confirm');
+function bindCond(root, j) {
+  const mode = condMode();
+  root.querySelectorAll('tr[data-cond]').forEach((tr) => {
+    const k = tr.dataset.cond;
+    if (mode !== 'press') { tr.onclick = () => changeCond(j, k, true); return; }
+    let tm = 0, x0 = 0, y0 = 0, fired = false;
+    const fire = () => { if (!tm) return; clearTimeout(tm); tm = 0; tr.classList.remove('hold'); fired = true; try { navigator.vibrate?.(30); } catch {} changeCond(j, k, false); };
+    const stop = () => { clearTimeout(tm); tm = 0; tr.classList.remove('hold'); };
+    tr.addEventListener('touchstart', (e) => { fired = false; const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; tr.classList.add('hold'); tm = setTimeout(fire, 600); }, { passive: true });
+    tr.addEventListener('touchmove', (e) => { const t = e.touches[0]; if (Math.hypot(t.clientX - x0, t.clientY - y0) > 10) stop(); }, { passive: true });
+    tr.addEventListener('touchforcechange', (e) => { if ((e.touches[0]?.force || 0) > 0.6) fire(); }); // 強く押せるiPhone（3D Touch）は、強く押した時点で変更
+    tr.addEventListener('touchend', stop); tr.addEventListener('touchcancel', stop);
+    tr.oncontextmenu = (e) => e.preventDefault();
+    tr.onclick = () => { if (!fired && j.result?.condition?.key !== k) toast('長押しで、この状態に変更します', 1500); };
+  });
+}
+
 function closeSheet() { openId = ''; $('#sheet').hidden = true; document.body.style.overflow = ''; sheetUrls.forEach(URL.revokeObjectURL); sheetUrls = []; }
 $('#back').onclick = closeSheet;
 // 送料込み／送料別の表示を切り替える（今開いている商品の詳細だけ）
@@ -1593,6 +1737,8 @@ $('#basisSel').onchange = () => {
   if (ok) try { conn.send({ t: 'cfgSet', basis: c.basis }); } catch {}
   toast(c.basis === 'incl' ? '送料込みで表示します' : '送料別で表示します');
 };
+$('#condSel').value = condMode();
+$('#condSel').onchange = () => { ls.set('as_condMode', $('#condSel').value); toast($('#condSel').value === 'press' ? '状態は長押しで変更します' : '状態はタップ → 確認で変更します', 1800); };
 $('#ovSel').onchange = () => {
   const c = ls.get('as_cfg') || {};
   c.overseas = $('#ovSel').value;
