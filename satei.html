@@ -13,7 +13,7 @@
 [hidden]{display:none!important}
 #ptr{position:fixed;left:0;right:0;top:0;height:0;overflow:hidden;z-index:15;display:flex;align-items:flex-end;justify-content:center;gap:6px;padding-bottom:10px;font-size:13px;color:#666;background:linear-gradient(#eef3fb,rgba(238,243,251,.9));pointer-events:none}
 #ptr .ar{display:inline-block;transition:transform .2s}#ptr.ready .ar{transform:rotate(180deg)}#ptr.busy .ar{animation:sp .8s linear infinite}
-.sv-tbl tr.clk td{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.sv-tbl tr.hold td{background:#dce9ff!important;transition:background .6s}
+.sv-tbl tr.clk td{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y}.sv-tbl tr.hold td{background:#dce9ff!important;transition:background .6s}
 .rdimgs{display:flex;gap:6px;flex-wrap:wrap}.rdimgs .t{position:relative;width:64px;height:64px}.rdimgs img{width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #ddd}.rdimgs .t.old img{opacity:.55}
 .rdimgs .t button{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:11px;border:0;background:#d32f2f;color:#fff;font-size:12px;padding:0;line-height:22px}
 .apv{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:90;display:flex;align-items:flex-end;justify-content:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}
@@ -23,7 +23,7 @@
 .abox .pn{font-size:30px;font-weight:700;letter-spacing:.2em;color:#1a73e8}
 .ab{display:flex;gap:10px;margin-top:12px}.ab button{flex:1;padding:15px;border-radius:12px;font-size:16px}.ab .no{background:#fff;border:1px solid #e8b4b4;color:#d32f2f}.ab .yes{background:#1a73e8;color:#fff;border:0}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0}
+html,body{margin:0;overscroll-behavior-y:none}
 body{font-family:-apple-system,"Hiragino Sans",system-ui,sans-serif;font-size:15px;color:#222;background:#f4f5f7;padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 button,input,select,textarea{font:inherit}
 button{border:0;border-radius:12px;padding:12px 14px;background:#1a73e8;color:#fff;font-weight:600;white-space:nowrap}
@@ -1513,12 +1513,20 @@ function changeCond(j, key, ask = true) {
   const lbl = SateiView.COND.find((c) => c[0] === key)?.[1] || '';
   const ai = j.result.condition?.ai?.key === key;
   if (ask && !confirm(ai ? `状態をAIの判定「${lbl}」に戻しますか？\nおすすめ価格も、AIが決めた価格に戻ります。` : `状態を「${lbl}」に変更しますか？\nおすすめ価格を、この状態の相場の価格に書き換えて表示します。`)) return;
+  const sh = $('#sheet'), row = () => $('#sheetBody').querySelector(`tr[data-cond="${key}"]`);
+  const top0 = row()?.getBoundingClientRect().top;
   j.result = SateiView.applyCond(j.result, key);
-  const y = $('#sheet').scrollTop;
-  save(j); renderSheet(); render(); $('#sheet').scrollTop = y;
+  save(j);
+  const box = $('#sheetRes');
+  if (box) { box.innerHTML = SateiView.render(j.result, sheetOpt()); bindCond($('#sheetBody'), j); } // 画像はそのまま、結果の部分だけ
+  else renderSheet();
+  const r2 = row();
+  if (top0 != null && r2) sh.scrollTop += r2.getBoundingClientRect().top - top0; // 押した行が同じ場所に来るように
+  render();
   if (ok) try { conn.send({ t: 'condSet', id: j.id, key }); } catch {}
   toast(`状態を「${lbl}」にしました`);
 }
+const sheetOpt = () => ({ basis: sheetBasis, condClick: true, condMode: condMode() });
 function renderSheet(fresh) {
   const j = jobs.get(openId);
   if (!j || j.state === 'draft') return closeSheet();
@@ -1526,7 +1534,7 @@ function renderSheet(fresh) {
   let h = `<div class="imgs">${sheetUrls.map((u) => `<img src="${u}" alt="">`).join('')}</div>`;
   if (j.extra) h += `<p class="hint" style="font-size:13px;color:#444"><b>追加の情報</b>　${esc(j.extra)}</p>`;
   if (j.work || j.note || j.cond) h += `<p class="hint" style="font-size:13px;color:#444">${j.cond ? `<b>${esc(SateiView.COND.find((c) => c[0] === j.cond)?.[1] || '')}</b>　` : ''}${j.work ? `<b>${esc(WL[j.work] || '')}</b>　` : ''}${esc(j.note || '')}</p>`;
-  if (j.state === 'done') h += SateiView.render(j.result, { basis: sheetBasis, condClick: true, condMode: condMode() });
+  if (j.state === 'done') h += `<div id="sheetRes">${SateiView.render(j.result, sheetOpt())}</div>`;
   else if (j.state === 'err') h += `<div class="prog err">${esc(j.error)}</div>`;
   else h += `<div class="prog"><span class="spin"></span>${esc(j.state === 'unsent' ? 'PCにつながったら送ります' : j.msg || '査定待ち')}\n\n${j.mode === 'ai' ? 'PCのAIが画像から商品と価格を調べています。' : 'PCのAIが画像を調べ、ヤフオク・メルカリの売れた価格を集めています。'}1件あたり1〜3分ほどかかります。この画面を閉じても、次に開いたときに結果が届きます。</div>`;
   $('#sheetBody').innerHTML = h;
@@ -1655,7 +1663,7 @@ function showApprove(d) {
   document.body.appendChild(ind);
   let y0 = 0, x0 = 0, d = 0, on = false, lastScroll = 0;
   addEventListener('scroll', () => (lastScroll = Date.now()), { passive: true });
-  const DEAD = 40, READY = 80; // 40px引くまでは反応しない。そこから約200px引いて「離すと更新」
+  const DEAD = 30, READY = 70; // 30px引くまでは反応しない。そこから約170px引いて「離すと更新」
   const blocked = () => document.querySelector('.sheet:not([hidden]), #camv:not([hidden]), #qrv:not([hidden]), .apv') || !$('#main') || $('#main').hidden;
   document.addEventListener('touchstart', (e) => {
     on = false;
@@ -1669,9 +1677,9 @@ function showApprove(d) {
     d = e.touches[0].clientY - y0;
     const dx = Math.abs(e.touches[0].clientX - x0);
     if (d < 0 || dx > 30 || (document.scrollingElement || document.documentElement).scrollTop > 0) { ind.style.height = '0'; ind.classList.remove('show', 'ready'); on = false; return; }
+    e.preventDefault(); // 一番上で下へ引いたときは、iPhoneのスクロールを止める（止めないと途中から反応しなくなる）
     if (d < DEAD) return; // 少し引いただけでは反応しない
-    e.preventDefault();
-    const h = Math.min(100, (d - DEAD) * 0.4);
+    const h = Math.min(100, (d - DEAD) * 0.42);
     ind.style.transition = 'none'; ind.style.height = h + 'px'; ind.classList.add('show');
     ind.classList.toggle('ready', h >= READY);
     ind.querySelector('.tx').textContent = h >= READY ? '離すと更新' : 'もっと引っ張ると更新';
