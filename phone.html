@@ -536,7 +536,48 @@ $('#txt').addEventListener('input',autoH);
 
 /* ---------- チャット表示 ---------- */
 const urls=new Map();const urlOf=m=>{if(!urls.has(m.id))urls.set(m.id,URL.createObjectURL(m.blob));return urls.get(m.id)};
-function linkify(el,text){text.split(/(https?:\/\/[^\s]+)/g).forEach((p,i)=>{if(i%2){const a=document.createElement('a');a.href=p;a.target='_blank';a.textContent=p;el.appendChild(a)}else el.appendChild(document.createTextNode(p))})}
+/* ===== ハイパーリンクのコピー・貼り付け ===== */
+const URL_RE = /(https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$&*+,;=%]+)/g;
+const escH = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const urlsIn = (t) => [...new Set((t || '').match(URL_RE) || [])];
+function textToHtml(t) { return escH(t).replace(URL_RE, (u) => '<a href="' + u + '">' + u + '</a>').replace(/\n/g, '<br>'); }
+/* リンク付きでコピー（貼り付け先が対応していればリンクのまま、メモ帳などでは文字＋URL） */
+async function copyRich(t) {
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([t], { type: 'text/plain' }), 'text/html': new Blob([textToHtml(t)], { type: 'text/html' }) })]); }
+  catch (e) { await navigator.clipboard.writeText(t); }
+}
+/* Webページからコピーしたリンク付きの文字を、URLを残して文字にする */
+function htmlToTextWithLinks(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html'); let out = '';
+  const walk = (n) => {
+    if (n.nodeType === 3) { out += n.nodeValue; return; }
+    if (n.nodeType !== 1) return;
+    const tag = n.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE') return;
+    if (tag === 'BR') { out += '\n'; return; }
+    if (tag === 'A' && n.getAttribute('href') && /^https?:/i.test(n.href)) {
+      const label = n.textContent.trim(), href = n.href;
+      out += (!label || label === href || href.includes(label) ? href : label + ' ' + href) + ' '; return;
+    }
+    const block = /^(P|DIV|LI|TR|H[1-6]|SECTION|ARTICLE|UL|OL|TABLE)$/.test(tag);
+    if (block && out && !out.endsWith('\n')) out += '\n';
+    n.childNodes.forEach(walk);
+    if (block && !out.endsWith('\n')) out += '\n';
+  };
+  walk(doc.body);
+  return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+document.addEventListener('paste', (e) => {
+  const ta = e.target; if (!ta || ta.tagName !== 'TEXTAREA') return;
+  const html = e.clipboardData && e.clipboardData.getData('text/html');
+  if (!html || !/<a\s[^>]*href=/i.test(html)) return;
+  const t = htmlToTextWithLinks(html); if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  ta.setRangeText(t, ta.selectionStart, ta.selectionEnd, 'end');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}, true);
+
+function linkify(el,text){text.split(URL_RE).forEach((p,i)=>{if(i%2){const a=document.createElement('a');a.href=p;a.target='_blank';a.textContent=p;el.appendChild(a)}else el.appendChild(document.createTextNode(p))})}
 let busy=false,again=false,rT,rB=false;const cache=new Map();
 function renderChat(bottom){rB=rB||!!bottom;clearTimeout(rT);rT=setTimeout(()=>{const b=rB;rB=false;renderNow(b)},60)}
 async function renderNow(bottom){
@@ -620,7 +661,7 @@ async function resend(list){
 }
 function sheetFor(g){
   const m=g[0],b=[];
-  if(m.kind==='text')b.push(['コピー',()=>navigator.clipboard.writeText(m.text)]);
+  if(m.kind==='text'){b.push(['コピー',()=>copyRich(m.text)]);urlsIn(m.text).forEach((u,k,arr)=>{const lb=arr.length>1?'リンク'+(k+1):'リンク';b.push([lb+'をコピー',()=>navigator.clipboard.writeText(u)]);b.push([lb+'を開く',()=>window.open(u,'_blank')])})}
   else b.push([g.length>1?'すべて保存（'+g.length+'件）':'保存',()=>shareFiles(g)]);
   if(m.kind==='file'&&kind(m.mime)==='image'&&g.length===1)b.push(['画像をコピー',()=>copyImg(m)]);
   if(m.status!=='pending')b.push([(g.length>1?'まとめて再送信（'+g.length+'件）':'再送信')+' → '+tgInfo(target).name,()=>resend(g)]);
