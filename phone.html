@@ -107,7 +107,9 @@ button,select{font:inherit}
 .pg{font-size:11px;color:#555;padding:3px 0}.pg .bar{height:3px;background:#dde;border-radius:2px;overflow:hidden;margin-top:2px}.pg .bar i{display:block;height:100%;background:#4f7cff;width:0}
 .comp{flex:none;background:#fff;border-top:1px solid #e3e6ea;padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:flex;gap:6px;align-items:flex-end}
 .icb{width:38px;height:38px;border-radius:50%;background:#f0f2f5;display:flex;align-items:center;justify-content:center;font-size:19px;flex:none}
-#txt{flex:1;resize:none;font:inherit;font-size:16px;padding:8px 12px;border:1px solid #dde;border-radius:19px;max-height:120px;outline:none;min-height:38px}
+#txt{flex:1;font:inherit;font-size:16px;line-height:1.4;padding:8px 12px;border:1px solid #dde;border-radius:19px;max-height:120px;min-height:38px;overflow-y:auto;outline:none;white-space:pre-wrap;word-break:break-word;background:#fff;-webkit-user-select:text;user-select:text}
+#txt:empty::before{content:attr(data-ph);color:#aab}
+#txt a{color:#2a5bd7;text-decoration:underline}
 .icb{font-size:18px}
 #sendBtn{border:0;background:#4f7cff;color:#fff;border-radius:19px;padding:0 14px;height:38px;font-size:15px;flex:none}
 #shade{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;z-index:40}
@@ -173,7 +175,7 @@ body.menu #menu{transform:none}body.menu #shade{display:block}
   <button class="icb" id="scanBtn" title="カメラで撮影して送信" style="border:0">📸</button>
   <label class="icb" title="写真・動画を選ぶ">🖼<input type="file" id="fileMedia" accept="image/*,video/*" multiple hidden></label>
   <label class="icb">📎<input type="file" id="fileAny" multiple hidden></label>
-  <textarea id="txt" rows="1" placeholder="メッセージ"></textarea>
+  <div id="txt" contenteditable="true" data-ph="メッセージ"></div>
   <button id="sendBtn">送信</button>
 </div>
 
@@ -531,7 +533,8 @@ function sendText(){const t=$('#txt').value;if(!t.trim())return;$('#txt').value=
 $('#fileMedia').onchange=e=>{sendFiles([...e.target.files]);e.target.value=''};
 $('#fileAny').onchange=e=>{sendFiles([...e.target.files]);e.target.value=''};
 $('#sendBtn').onclick=sendText;
-function autoH(){const t=$('#txt');t.style.height='auto';t.style.height=Math.min(120,t.scrollHeight)+'px'}
+function autoH(){}
+makeRichInput($('#txt'));
 $('#txt').addEventListener('input',autoH);
 
 /* ---------- チャット表示 ---------- */
@@ -577,7 +580,79 @@ document.addEventListener('paste', (e) => {
   ta.dispatchEvent(new Event('input', { bubbles: true }));
 }, true);
 
-function linkify(el,text){text.split(URL_RE).forEach((p,i)=>{if(i%2){const a=document.createElement('a');a.href=p;a.target='_blank';a.textContent=p;el.appendChild(a)}else el.appendChild(document.createTextNode(p))})}
+/* ===== ハイパーリンク：文字にリンクを付けたまま入力・送信・表示・コピー =====
+   メッセージ内では [文字](URL) の形で保存し、画面ではリンク付きの文字として表示する */
+const MDLINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g;
+const ANY_RE = /\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$&*+,;=%]+)/g;
+function linkParts(t) {
+  const out = []; let last = 0; t = t || '';
+  for (const m of t.matchAll(ANY_RE)) {
+    if (m.index > last) out.push({ text: t.slice(last, m.index) });
+    out.push(m[2] ? { text: m[1], href: m[2] } : { text: m[3], href: m[3] });
+    last = m.index + m[0].length;
+  }
+  if (last < t.length) out.push({ text: t.slice(last) });
+  return out;
+}
+const plainOf = (t) => linkParts(t).map((p) => (p.href && p.text !== p.href ? p.text + '（' + p.href + '）' : p.text)).join('');
+const urlsInRich = (t) => [...new Set(linkParts(t).filter((p) => p.href).map((p) => p.href))];
+function richToHtml(t) { return linkParts(t).map((p) => { const x = escH(p.text).replace(/\n/g, '<br>'); return p.href ? '<a href="' + escH(p.href) + '">' + x + '</a>' : x; }).join(''); }
+function linkifyRich(el, t) { linkParts(t).forEach((p) => { if (p.href) { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = p.text; el.appendChild(a); } else el.appendChild(document.createTextNode(p.text)); }); }
+async function copyRichMsg(t) {
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([plainOf(t)], { type: 'text/plain' }), 'text/html': new Blob([richToHtml(t)], { type: 'text/html' }) })]); }
+  catch (e) { await navigator.clipboard.writeText(plainOf(t)); }
+}
+/* 入力欄（リンクを残せる入力欄）。.value で [文字](URL) 形式の文字を出し入れできる */
+function richSerialize(root) {
+  let out = '';
+  const walk = (n, top) => {
+    if (n.nodeType === 3) { out += n.nodeValue.replace(/ /g, ' '); return; }
+    if (n.nodeType !== 1) return;
+    if (n.tagName === 'BR') { out += '\n'; return; }
+    if (n.tagName === 'A' && /^https?:/i.test(n.getAttribute('href') || '')) {
+      const l = n.textContent, h = n.getAttribute('href');
+      out += !l.trim() || l === h ? h : '[' + l.replace(/[\[\]]/g, '') + '](' + h + ')'; return;
+    }
+    const block = /^(DIV|P|LI|H[1-6]|TR)$/.test(n.tagName);
+    if (block && !top && out && !out.endsWith('\n')) out += '\n';
+    n.childNodes.forEach((c) => walk(c, false));
+  };
+  root.childNodes.forEach((c) => walk(c, true));
+  return out.replace(/\n+$/, '');
+}
+function makeRichInput(el) {
+  Object.defineProperty(el, 'value', { get: () => richSerialize(el), set: (v) => { el.innerHTML = v ? richToHtml(v) : ''; } });
+  el.addEventListener('paste', (e) => {
+    const html = e.clipboardData.getData('text/html'), txt = e.clipboardData.getData('text/plain');
+    if (!html && !txt) return;
+    e.preventDefault(); e.stopPropagation();
+    let frag = document.createDocumentFragment();
+    if (html && /<a\s/i.test(html)) {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const add = (n) => {
+        if (n.nodeType === 3) { frag.appendChild(document.createTextNode(n.nodeValue)); return; }
+        if (n.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(n.tagName)) return;
+        if (n.tagName === 'BR') { frag.appendChild(document.createElement('br')); return; }
+        if (n.tagName === 'A' && /^https?:/i.test(n.href)) { const a = document.createElement('a'); a.href = n.href; a.textContent = n.textContent; frag.appendChild(a); return; }
+        const block = /^(P|DIV|LI|TR|H[1-6])$/.test(n.tagName);
+        n.childNodes.forEach(add);
+        if (block) frag.appendChild(document.createElement('br'));
+      };
+      add(doc.body);
+      while (frag.lastChild && frag.lastChild.nodeName === 'BR') frag.removeChild(frag.lastChild);
+    } else {
+      const d = document.createElement('div'); d.innerHTML = richToHtml(txt); frag = document.createDocumentFragment(); while (d.firstChild) frag.appendChild(d.firstChild);
+    }
+    const sel = getSelection(); if (!sel.rangeCount) { el.appendChild(frag); return; }
+    const r = sel.getRangeAt(0); r.deleteContents(); const lastN = frag.lastChild; r.insertNode(frag);
+    if (lastN) { r.setStartAfter(lastN); r.collapse(true); sel.removeAllRanges(); sel.addRange(r); }
+    el.appendChild(document.createTextNode(''));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  el.addEventListener('input', () => { if (!el.textContent && !el.querySelector('img')) el.innerHTML = ''; });
+}
+
+function linkify(el,text){linkifyRich(el,text)}
 let busy=false,again=false,rT,rB=false;const cache=new Map();
 function renderChat(bottom){rB=rB||!!bottom;clearTimeout(rT);rT=setTimeout(()=>{const b=rB;rB=false;renderNow(b)},60)}
 async function renderNow(bottom){
@@ -661,7 +736,7 @@ async function resend(list){
 }
 function sheetFor(g){
   const m=g[0],b=[];
-  if(m.kind==='text'){b.push(['コピー',()=>copyRich(m.text)]);urlsIn(m.text).forEach((u,k,arr)=>{const lb=arr.length>1?'リンク'+(k+1):'リンク';b.push([lb+'をコピー',()=>navigator.clipboard.writeText(u)]);b.push([lb+'を開く',()=>window.open(u,'_blank')])})}
+  if(m.kind==='text'){b.push(['コピー',()=>copyRichMsg(m.text)]);urlsInRich(m.text).forEach((u,k,arr)=>{const lb=arr.length>1?'リンク'+(k+1):'リンク';b.push([lb+'をコピー',()=>navigator.clipboard.writeText(u)]);b.push([lb+'を開く',()=>window.open(u,'_blank')])})}
   else b.push([g.length>1?'すべて保存（'+g.length+'件）':'保存',()=>shareFiles(g)]);
   if(m.kind==='file'&&kind(m.mime)==='image'&&g.length===1)b.push(['画像をコピー',()=>copyImg(m)]);
   if(m.status!=='pending')b.push([(g.length>1?'まとめて再送信（'+g.length+'件）':'再送信')+' → '+tgInfo(target).name,()=>resend(g)]);
