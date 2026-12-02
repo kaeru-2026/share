@@ -149,6 +149,7 @@ body.menu #menu{transform:none}body.menu #shade{display:block}
 #view .vt button{flex:1;padding:12px;border-radius:10px;border:0;font-size:15px;background:#333;color:#fff}
 #view .vt button.p{background:#4f7cff}
 [hidden]{display:none!important}
+#linkChip{position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom) + 64px);z-index:30;background:#222;color:#fff;border:0;border-radius:99px;padding:9px 16px;font-size:14px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
 .qrb{display:flex;flex-direction:column;gap:0}.ghostb{background:#fff!important;color:#222!important;border:1px solid #ccc!important;text-align:center}
 #qrScan{position:fixed;inset:0;background:#000;z-index:85;display:flex;align-items:center;justify-content:center}
 #qrV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -179,6 +180,7 @@ body.menu #menu{transform:none}body.menu #shade{display:block}
   <button id="sendBtn">送信</button>
 </div>
 
+<button id="linkChip" hidden>🔗 リンクにする</button>
 <div id="pinBox" class="pin" hidden>
   <div>PCに表示される確認番号</div><b id="pin"></b>
   <div class="sub">PCで同じ番号か確認して「OK」を押してください</div>
@@ -240,6 +242,7 @@ body.menu #menu{transform:none}body.menu #shade{display:block}
     ・5件以上まとめて送ると、PCでは自動で1つのフォルダにまとめられます。<br>
     ・宛先を選んで 📞（音声通話）📹（ビデオ通話）で通話できます。相手がこのページを開いていると、着信音と「応答」ボタンが出ます（ページを閉じている相手には着信できません。iPhoneのマナーモード中は着信音が鳴りません）。<br>
     ・右上の ↻ でページを更新できます。<br>
+    ・入力欄でリンク付きの文字を貼り付けると、リンクのまま送れます。入力欄の文字を選ぶと「🔗リンクにする」が出て、自分でURLを付けることもできます。<br>
     ・ホーム画面に追加すると、アプリのように使えて、データも消えにくくなります。
   </div>
 </section>
@@ -620,12 +623,43 @@ function richSerialize(root) {
   root.childNodes.forEach((c) => walk(c, true));
   return out.replace(/\n+$/, '');
 }
+/* iPhone標準の貼り付け後に、リンクと改行以外の装飾を取り除く */
+function cleanRich(el) {
+  const walk = (n) => {
+    [...n.childNodes].forEach((c) => {
+      if (c.nodeType !== 1) return;
+      if (c.tagName === 'A') { const h = c.getAttribute('href') || ''; if (/^https?:/i.test(h)) { [...c.attributes].forEach((at) => at.name !== 'href' && c.removeAttribute(at.name)); c.textContent = c.textContent; return; } }
+      if (c.tagName === 'BR') return;
+      walk(c);
+      const block = /^(DIV|P|LI|H[1-6]|TR)$/.test(c.tagName);
+      const f = document.createDocumentFragment();
+      if (block && c.previousSibling) f.appendChild(document.createElement('br'));
+      while (c.firstChild) f.appendChild(c.firstChild);
+      c.replaceWith(f);
+    });
+  };
+  walk(el);
+  /* 文字だけのURLもリンクにする */
+  [...el.childNodes].forEach((t) => { if (t.nodeType === 3 && /https?:\/\//.test(t.nodeValue)) { const d = document.createElement('span'); d.innerHTML = richToHtml(t.nodeValue); const f = document.createDocumentFragment(); while (d.firstChild) f.appendChild(d.firstChild); t.replaceWith(f); } });
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function insertAtCaret(el, node) {
+  const sel = getSelection(); let r = sel.rangeCount ? sel.getRangeAt(0) : null;
+  if (!r || !el.contains(r.commonAncestorContainer)) { r = document.createRange(); r.selectNodeContents(el); r.collapse(false); }
+  r.deleteContents(); r.insertNode(node); const sp = document.createTextNode('\u00a0'); node.after(sp);
+  r.setStartAfter(sp); r.collapse(true); sel.removeAllRanges(); sel.addRange(r);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
 function makeRichInput(el) {
   Object.defineProperty(el, 'value', { get: () => richSerialize(el), set: (v) => { el.innerHTML = v ? richToHtml(v) : ''; } });
   el.addEventListener('paste', (e) => {
-    const html = e.clipboardData.getData('text/html'), txt = e.clipboardData.getData('text/plain');
-    if (!html && !txt) return;
+    const cd = e.clipboardData, html = cd ? cd.getData('text/html') : '', uri = cd ? cd.getData('text/uri-list') : '', txt = cd ? cd.getData('text/plain') : '';
+    if (!(html && /<a\s/i.test(html)) && !(uri && /^https?:/i.test(uri.trim()))) { setTimeout(() => cleanRich(el), 0); return; }
     e.preventDefault(); e.stopPropagation();
+    if (!(html && /<a\s/i.test(html))) {
+      const u = uri.trim().split(/\r?\n/)[0], label = txt && txt.trim() !== u && !/^https?:/i.test(txt.trim()) ? txt.trim() : u;
+      const a = document.createElement('a'); a.href = u; a.textContent = label; insertAtCaret(el, a); return;
+    }
     let frag = document.createDocumentFragment();
     if (html && /<a\s/i.test(html)) {
       const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -1029,6 +1063,23 @@ function showApprove(d){
 }
 
 $('#reloadBtn').onclick=()=>location.reload();
+/* 入力欄で文字を選ぶと「🔗リンクにする」：選んだ文字にURLを付ける */
+let linkRange=null;
+document.addEventListener('selectionchange',()=>{
+  const s=getSelection(),el=$('#txt');
+  const ok=s.rangeCount&&!s.isCollapsed&&el.contains(s.getRangeAt(0).commonAncestorContainer)&&s.toString().trim();
+  if(ok)linkRange=s.getRangeAt(0).cloneRange();
+  $('#linkChip').hidden=!ok;
+});
+$('#linkChip').addEventListener('pointerdown',e=>e.preventDefault());
+$('#linkChip').onclick=async()=>{
+  if(!linkRange)return;
+  let guess='';try{const t=(await navigator.clipboard.readText()).trim();if(/^https?:\/\//i.test(t))guess=t}catch(e){}
+  const u=prompt('リンク先のURLを入力してください',guess||'https://');if(!u||!/^https?:\/\/\S+/i.test(u.trim()))return;
+  const a=document.createElement('a');a.href=u.trim();a.appendChild(linkRange.extractContents());linkRange.insertNode(a);
+  const s=getSelection();s.removeAllRanges();const r=document.createRange();r.setStartAfter(a);r.collapse(true);s.addRange(r);
+  $('#linkChip').hidden=true;$('#txt').dispatchEvent(new Event('input',{bubbles:true}));
+};
 
 /* ---------- 通話（音声・ビデオ） ---------- */
 let call=null,actx=null,toneT=null,flashT=null;
