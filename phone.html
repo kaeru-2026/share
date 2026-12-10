@@ -515,6 +515,10 @@ async function flushPending(){
   }finally{flushing=false}
 }
 let lastTs=0;
+/* 再送信のときは画面を下へ動かさず、今の位置のままにする */
+let holdUntil=0,holdTop=0;
+document.addEventListener('touchmove',()=>{holdUntil=0},{passive:true});
+function holdScroll(){const tl=$('#timeline');holdTop=tl.scrollTop;holdUntil=Date.now()+8000;renderChat(false)}
 async function queueOut(list,opts){
   const to=(opts&&opts.to)||target||'pc',bid=opts&&opts.bid?opts.bid:list.length>1?rid(8):null;
   const tss=list.map(()=>lastTs=Math.max(Date.now(),lastTs+1));
@@ -522,7 +526,7 @@ async function queueOut(list,opts){
     const m={id:Date.now()+'_'+rid(4),mid:rid(10),ts:tss[k],dir:'out',to,toLabel:toLabel(to),bid,bcount:list.length,status:'pending',...x};
     await put(m);
   }
-  renderChat(true);
+  if(opts&&opts.stay)holdScroll(); else renderChat(true);
   if(!isOk()&&!(opts&&opts.quiet))log('PCに接続されていないため「送信待ち」にしました');
   flushPending();
 }
@@ -706,7 +710,7 @@ async function renderNow(bottom){
     }
     for(const k of [...cache.keys()])if(!used.has(k))cache.delete(k);
     tl.replaceChildren(...nodes);
-    if(bottom||near)requestAnimationFrame(()=>{tl.scrollTop=tl.scrollHeight});
+    if(Date.now()<holdUntil){tl.scrollTop=holdTop}else if(bottom||near)requestAnimationFrame(()=>{tl.scrollTop=tl.scrollHeight});
   }finally{busy=false;if(again){again=false;renderNow(bottom)}}
 }
 function bubble(g){
@@ -766,7 +770,7 @@ async function resend(list){
   const files=list.filter(x=>x.kind==='file'&&x.blob).map(x=>({kind:'file',blob:x.blob,name:x.name,mime:x.mime||x.blob.type,size:x.blob.size}));
   const texts=list.filter(x=>x.kind==='text').map(x=>({kind:'text',text:x.text}));
   const items=[...texts,...files];if(!items.length)return;
-  await queueOut(items);log('再送信：'+items.length+'件 → '+tgInfo(target).name);
+  await queueOut(items,{stay:true});log('再送信：'+items.length+'件 → '+tgInfo(target).name);
 }
 function sheetFor(g){
   const m=g[0],b=[];
