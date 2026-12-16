@@ -926,17 +926,30 @@ function dial() {
   c.on('close', () => { if (c !== conn) return; ok = false; if (!code) return; /* 拒否されたときは、つなぎ直さない */ setSt('再接続中…', 'warn'); retry(2500); });
   c.on('error', () => {});
 }
+// 生存確認：PCから45秒間なにも届かず、送っている写真も流れていないときだけ、つなぎ直す
+// （大きい写真を送っている間は、ここで送る確認が写真の後ろで順番待ちになるため、写真が流れていれば生きているとみなす）
+let lastFlow = 0, lastAmt = 0;
 setInterval(() => {
   if (!ok || !conn?.open) return;
   try { conn.send({ t: 'ping' }); } catch {}
-  if (Date.now() - lastPong > 45000) { try { conn.close(); } catch {} ok = false; retry(500); }
+  const amt = (conn.dataChannel?.bufferedAmount || 0) + (conn.bufferSize || 0) * 16384;
+  if (amt !== lastAmt || amt === 0) lastFlow = Date.now(); // 送信待ちの量が変わった＝流れている
+  lastAmt = amt;
+  if (Date.now() - Math.max(lastPong, amt ? lastFlow : 0) > 45000) { try { conn.close(); } catch {} ok = false; retry(500); }
+  if ([...jobs.values()].some((j) => j.state === 'unsent')) flush(); // 送り残しがあれば送る
 }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && (!ok || !conn?.open)) { if (peer && peer.disconnected) try { peer.reconnect(); } catch {} connect(); } });
 window.addEventListener('online', () => connect());
 
+// PCからの返事を待つ（ready・ack など）
+const waiters = new Set();
+function waitMsg(match, ms) {
+  return new Promise((res) => { const w = { match, res }; w.tm = setTimeout(() => { waiters.delete(w); res(null); }, ms); waiters.add(w); });
+}
 async function onData(d) {
   if (!d || typeof d !== 'object') return;
   lastPong = Date.now();
+  for (const w of [...waiters]) if (w.match(d)) { waiters.delete(w); clearTimeout(w.tm); w.res(d); }
   switch (d.t) {
     case 'wait': screenOf('wait'); $('#pin').textContent = pin; setSt('許可待ち', 'warn'); break;
     case 'denied': ok = false; code = ''; localStorage.removeItem('as_code'); screenOf('pair'); setSt('拒否されました', 'off'); toast('PCで接続が拒否されました'); break;
@@ -980,23 +993,58 @@ async function onData(d) {
 }
 
 // 未送信を送り、結果待ちの状況を問い合わせる
-let flushing = false;
+// ・1件ずつ送り、PCが受け取ったと返事をしてから次へ（まとめて流し込むと、確認の連絡が写真の後ろで何分も待たされる）
+// ・写真は、前の写真が送り終わりそうになってから次を入れる
+let flushing = false, flushAgain = false;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 送信の順番待ちが少なくなるまで待つ（接続が変わった・切れたら false）
+async function drain(c, max = 256 * 1024) {
+  for (;;) {
+    if (c !== conn || !c.open) return false;
+    const queued = (c.bufferSize || 0) > 0 || (c.dataChannel?.bufferedAmount || 0) > max;
+    if (!queued) return true;
+    await sleep(100);
+  }
+}
 async function flush() {
-  if (!ok || !conn?.open || flushing) return;
+  if (!ok || !conn?.open) return;
+  if (flushing) { flushAgain = true; return; }
   flushing = true;
   try {
-    for (const j of [...jobs.values()].sort((a, b) => a.at - b.at)) {
-      if (j.state !== 'unsent') continue;
-      if (!ok || !conn?.open) break;
-      j.state = 'sending'; j.msg = 'PCへ送信中…'; render();
-      j.pc = code; // どのPCへ送ったか
-      conn.send({ t: 'jobStart', id: j.id, n: j.images.length, note: j.note, work: j.work, cond: j.cond || '', mode: j.mode || 'full', at: j.at });
-      for (let i = 0; i < j.images.length; i++) conn.send({ t: 'jobImg', id: j.id, i, mime: j.images[i].type || 'image/jpeg', data: await j.images[i].arrayBuffer() });
-      conn.send({ t: 'jobEnd', id: j.id });
-      await save(j);
-    }
+    do {
+      flushAgain = false;
+      for (const j of [...jobs.values()].sort((a, b) => a.at - b.at)) {
+        if (j.state !== 'unsent') continue;
+        const c = conn;
+        if (!ok || !c?.open) break;
+        j.state = 'sending'; j.msg = 'PCへ送信中…'; render();
+        j.pc = code; // どのPCへ送ったか
+        c.send({ t: 'jobStart', id: j.id, n: j.images.length, note: j.note, work: j.work, cond: j.cond || '', mode: j.mode || 'full', at: j.at });
+        // PCの返事：ready＝写真を送ってよい／ack＝もう受け取っている（返事のない古いPCには、そのまま送る）
+        const r = await waitMsg((d) => d.id === j.id && (d.t === 'ready' || d.t === 'ack'), 8000);
+        if (c !== conn || !c.open) break;
+        if (r?.t !== 'ack') {
+          let okSend = true;
+          for (let i = 0; i < j.images.length && okSend; i++) {
+            okSend = await drain(c);
+            if (!okSend) break;
+            if (j.images.length > 1) { j.msg = `PCへ送信中…（${i + 1}/${j.images.length}枚）`; updateRow(j); }
+            c.send({ t: 'jobImg', id: j.id, i, mime: j.images[i].type || 'image/jpeg', data: await j.images[i].arrayBuffer() });
+          }
+          if (!okSend || c !== conn || !c.open) break;
+          c.send({ t: 'jobEnd', id: j.id });
+          // PCが受け取ったと返事をするまで待つ（写真がまだ流れている間は待ち続ける）
+          for (;;) {
+            const a = await waitMsg((d) => d.id === j.id && (d.t === 'ack' || d.t === 'missing'), 15000);
+            if (a || c !== conn || !c.open) break;
+            if (!(c.bufferSize || 0) && !(c.dataChannel?.bufferedAmount || 0)) break; // 送り終わっているのに返事がない → 後で問い合わせる
+          }
+        }
+        await save(j);
+      }
+    } while (flushAgain && ok && conn?.open);
     const ids = [...jobs.values()].filter((j) => ['sending', 'wait', 'run'].includes(j.state) && (!j.pc || j.pc === code)).map((j) => j.id);
-    if (ids.length) conn.send({ t: 'sync', ids });
+    if (ids.length && conn?.open) conn.send({ t: 'sync', ids });
   } catch (e) { console.warn(e); } finally { flushing = false; }
 }
 
@@ -1025,15 +1073,22 @@ async function shrink(file) {
   c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
   URL.revokeObjectURL(u);
-  return await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.86));
+  const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.86));
+  freeCanvas(c);
+  return b;
 }
+// iPhoneのSafariは、画像の作業用の領域（canvas）の合計に上限があり、使い終わってもすぐには手放されない。
+// 何枚も撮ると上限に達して写真が作れなくなるので、使い終わったらすぐ大きさを0にして手放す
+function freeCanvas(c) { try { c.width = 0; c.height = 0; } catch {} }
 async function thumb(blob) {
   const { im, u } = await loadImg(blob);
   const s = 180 / Math.max(im.naturalWidth, im.naturalHeight);
   const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s);
   c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
   URL.revokeObjectURL(u);
-  return c.toDataURL('image/jpeg', 0.8);
+  const d = c.toDataURL('image/jpeg', 0.8);
+  freeCanvas(c);
+  return d;
 }
 
 // ---------------- 新しく査定（下書き：商品ごとの枠。撮影でページが読み直されても消えないよう保存） ----------------
@@ -1308,8 +1363,10 @@ $('#camShut').onclick = async () => {
   const c = document.createElement('canvas');
   c.width = Math.round(sw * s); c.height = Math.round(sh * s);
   c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  const b = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', camCfg.macro ? 0.92 : 0.88));
+  const b = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', camCfg.macro ? 0.9 : 0.88));
+  freeCanvas(c);
   if (b) camShots.push(b);
+  else toast('写真を保存できませんでした。もう一度撮ってください');
   drawCam();
 };
 // 高画質：iPhoneのカメラで撮った写真を、選んだ形に切り抜いて入れる
@@ -1322,12 +1379,16 @@ $('#camNative').onchange = async (e) => {
     let sw = bmp.width, sh = bmp.height;
     const r = aspRatio();
     if (r) { if (sw / sh > r) sw = sh * r; else sh = sw / r; }
-    const s = Math.min(1, 3024 / Math.max(sw, sh));
+    // 長い辺は2048pxまで（AIはそれより大きい画像を縮めて使う。大きいままだとPCへの送信に時間がかかる）
+    const s = Math.min(1, 2048 / Math.max(sw, sh));
     const c = document.createElement('canvas');
     c.width = Math.round(sw * s); c.height = Math.round(sh * s);
     c.getContext('2d').drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, 0, 0, c.width, c.height);
-    const b = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', 0.92));
+    try { bmp.close(); } catch {}
+    const b = await new Promise((r2) => c.toBlob(r2, 'image/jpeg', 0.9));
+    freeCanvas(c);
     if (b) camShots.push(b);
+    else toast('写真を保存できませんでした。もう一度撮ってください');
     const fl = $('#camFlash'); fl.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => fl.classList.remove('on')));
     drawCam();
   } catch { toast('写真を読み込めませんでした'); }
