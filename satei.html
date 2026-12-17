@@ -145,6 +145,7 @@ body{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
 .camv .crow::-webkit-scrollbar{display:none}
 .camv .cc{flex:none;font-size:12px;padding:6px 10px;border-radius:14px;background:rgba(255,255,255,.16);color:#fff;font-weight:500}
 .camv .cc.on{background:#fff;color:#1a73e8;font-weight:700}
+.camv .ccl{flex:none;align-self:center;font-size:11px;color:rgba(255,255,255,.75);padding-right:2px}
 .sbar .ship{flex:0 0 32%;background:#fff;color:#d93025;border:2px solid #d93025;font-weight:700}
 .sbar .ship.on{background:#7f1d1d;border-color:#7f1d1d;color:#fff}
 .qrframe{position:absolute;left:50%;top:50%;width:62vw;height:62vw;max-width:320px;max-height:320px;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:18px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
@@ -1019,7 +1020,7 @@ async function flush() {
         if (!ok || !c?.open) break;
         j.state = 'sending'; j.msg = 'PCへ送信中…'; render();
         j.pc = code; // どのPCへ送ったか
-        c.send({ t: 'jobStart', id: j.id, n: j.images.length, note: j.note, work: j.work, cond: j.cond || '', mode: j.mode || 'full', at: j.at });
+        c.send({ t: 'jobStart', id: j.id, n: j.images.length, note: j.note, work: j.work, cond: j.cond || '', mode: j.mode || 'full', precise: j.precise ?? '', at: j.at });
         // PCの返事：ready＝写真を送ってよい／ack＝もう受け取っている（返事のない古いPCには、そのまま送る）
         const r = await waitMsg((d) => d.id === j.id && (d.t === 'ready' || d.t === 'ack'), 8000);
         if (c !== conn || !c.open) break;
@@ -1094,7 +1095,9 @@ async function thumb(blob) {
 // ---------------- 新しく査定（下書き：商品ごとの枠。撮影でページが読み直されても消えないよう保存） ----------------
 const { WORKS, CONDS } = SateiView;
 const draftList = () => [...jobs.values()].filter((j) => j.state === 'draft').sort((a, b) => a.at - b.at);
-async function newDraft() { const d = { id: 'j-' + Date.now().toString(36) + '-' + rid(6), at: Date.now(), state: 'draft', images: [], work: '', note: '' }; jobs.set(d.id, d); await db.put(d); return d; }
+const PRES = [['', 'PC設定どおり'], ['0', '通常'], ['3', '精密3回'], ['5', '精密5回']];
+const preDef = () => { const v = String(ls.get('as_pre') ?? ''); return PRES.some(([k]) => k === v) ? v : ''; };
+async function newDraft() { const d = { id: 'j-' + Date.now().toString(36) + '-' + rid(6), at: Date.now(), state: 'draft', images: [], work: '', note: '', precise: preDef() }; jobs.set(d.id, d); await db.put(d); return d; }
 let pickFor = '';
 async function addPhotos(files) {
   if (pickFor === 'redo') return addRedoPhotos(files);
@@ -1167,7 +1170,7 @@ $('#send').onclick = async () => {
   const t = Date.now();
   for (let i = 0; i < list.length; i++) {
     const d = list[i];
-    Object.assign(d, { at: t + i, state: 'unsent', note: String(d.note || '').trim(), mode: mkOn ? 'full' : 'ai', thumb: await thumb(d.images[0]), msg: '', result: null, error: '' });
+    Object.assign(d, { at: t + i, state: 'unsent', note: String(d.note || '').trim(), mode: mkOn ? 'full' : 'ai', precise: d.precise ?? preDef(), thumb: await thumb(d.images[0]), msg: '', result: null, error: '' });
     delete d._t;
     await db.put(d);
   }
@@ -1326,13 +1329,17 @@ function drawCam() {
   // 状態・動作もカメラの画面で選べる（今撮っている商品に入る）
   const cd = camDraft || {};
   $('#camChips').innerHTML = `<div class="crow">${CONDS.map(([k, t]) => `<button class="cc ${(cd.cond || '') === k ? 'on' : ''}" data-cc="${k}">${t}</button>`).join('')}</div>
-    <div class="crow">${WORKS.map(([k, t]) => `<button class="cc ${(cd.work || '') === k ? 'on' : ''}" data-cw="${k}">${t}</button>`).join('')}</div>`;
+    <div class="crow">${WORKS.map(([k, t]) => `<button class="cc ${(cd.work || '') === k ? 'on' : ''}" data-cw="${k}">${t}</button>`).join('')}</div>
+    <div class="crow"><span class="ccl">精密査定</span>${PRES.map(([k, t]) => `<button class="cc ${String(cd.precise ?? preDef()) === k ? 'on' : ''}" data-cp="${k}">${t}</button>`).join('')}</div>`;
 }
 $('#camChips').onclick = async (e) => {
-  const b = e.target.closest('[data-cc],[data-cw]');
+  const b = e.target.closest('[data-cc],[data-cw],[data-cp]');
   if (!b || !camDraft) return;
   if (camDraft.state !== 'draft') camDraft = draftList()[0] || (await newDraft());
-  if (b.dataset.cc !== undefined) camDraft.cond = b.dataset.cc; else camDraft.work = b.dataset.cw;
+  if (b.dataset.cp !== undefined) {
+    camDraft.precise = b.dataset.cp; ls.set('as_pre', b.dataset.cp); // 次の商品も同じ設定にする
+    toast({ '': '精密査定：PCの設定どおりにします', 0: '通常の査定（1回）にします', 3: '精密査定：同じAIで3回査定して平均します', 5: '精密査定：同じAIで5回査定して平均します' }[b.dataset.cp]);
+  } else if (b.dataset.cc !== undefined) camDraft.cond = b.dataset.cc; else camDraft.work = b.dataset.cw;
   await db.put(camDraft);
   drawCam();
 };
@@ -1432,7 +1439,7 @@ let order = ls.get('as_order') || 'done';
 function qHtml(j) {
   const msg = j.state === 'unsent' ? 'PCにつながったら送ります' : j.msg || '査定待ち';
   return `<img src="${esc(j.thumb || '')}" alt=""><div class="tx"><div class="t1">${j.state === 'run' ? '<span class="spin"></span>' : ''}${esc(msg)}</div>
-    <div class="t2">${esc(SateiView.fmtDate(j.at))}　写真${j.images.length}枚${j.mode === 'ai' ? '　AIだけ' : ''}</div></div>
+    <div class="t2">${esc(SateiView.fmtDate(j.at))}　写真${j.images.length}枚${j.mode === 'ai' ? '　AIだけ' : ''}${+j.precise ? `　精密${+j.precise}回` : ''}</div></div>
     ${j.state === 'run' ? '<span class="tag run">査定中</span>' : j.state === 'unsent' ? '<span class="tag">未送信</span>' : '<span class="tag wait">待ち</span>'}`;
 }
 function rowHtml(j) {
