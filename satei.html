@@ -94,7 +94,7 @@ textarea{min-height:64px;resize:vertical}
 .q .tx{flex:1;min-width:0}.q .t1{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.q .t2{font-size:12px;color:#777}
 .job .no{font-size:11px;color:#999;min-width:1.8em;text-align:right}
 .camv{position:fixed;inset:0;z-index:40;background:#000;display:flex;flex-direction:column;color:#fff}
-.camv .cvw{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;padding-top:16px}
+.camv .cvw{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;overflow:hidden;padding-top:8px}
 .camv .cbox{position:relative;overflow:hidden;background:#111;border-radius:4px}
 .camv .cbox video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
 .camv .copt{display:flex;align-items:center;gap:6px;padding:0 10px 6px}
@@ -106,7 +106,7 @@ textarea{min-height:64px;resize:vertical}
 .camv .lens button:disabled{opacity:.5}
 .camv .nat{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;background:#1c1c1e}.camv .nat .ic{font-size:44px}.camv .nat b{font-size:16px;margin:6px 0}.camv .nat p{font-size:12.5px;opacity:.8;line-height:1.7;margin:4px 0 0}
 .camv .cbox video{transition:transform .2s}
-.camv .cinfo{position:absolute;top:6px;left:0;right:0;text-align:center;font-size:11px;opacity:.7;pointer-events:none}
+.camv .cinfo{flex:none;width:100%;box-sizing:border-box;padding:6px 12px 0;text-align:center;font-size:11px;line-height:1.45;opacity:.75;pointer-events:none}.camv .cinfo:empty{display:none}
 .camv .ct{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px}
 .camv .ct b{font-size:15px}
 .camv .cb{padding:8px 12px calc(14px + env(safe-area-inset-bottom))}
@@ -145,6 +145,12 @@ body{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
 .camv .crow::-webkit-scrollbar{display:none}
 .camv .cc{flex:none;font-size:12px;padding:6px 10px;border-radius:14px;background:rgba(255,255,255,.16);color:#fff;font-weight:500}
 .camv .cc.on{background:#fff;color:#1a73e8;font-weight:700}
+.preRow{display:flex;flex-wrap:wrap;gap:6px}
+.preRow .pc{font-size:13px;padding:8px 12px;border-radius:16px;background:#eef2f8;color:#333;font-weight:500}
+.preRow .pc.on{background:#1a73e8;color:#fff;font-weight:700}
+.preAsk{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;justify-content:center}
+.preAsk .pa{background:#fff;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));width:100%;display:flex;flex-direction:column;gap:8px}
+.preAsk .pa .hint{margin:0 0 4px;font-size:13px}
 .camv .ccl{flex:none;align-self:center;font-size:11px;color:rgba(255,255,255,.75);padding-right:2px}
 .sbar .ship{flex:0 0 32%;background:#fff;color:#d93025;border:2px solid #d93025;font-weight:700}
 .sbar .ship.on{background:#7f1d1d;border-color:#7f1d1d;color:#fff}
@@ -242,6 +248,8 @@ body{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
     <p class="hint" style="font-size:13px;margin-top:14px">写真を追加することもできます（任意）。型番のラベル・傷・付属品など、足りない写真を足してください。<span id="rdCnt"></span></p>
     <div class="rdimgs" id="rdImgs"></div>
     <div style="display:flex;gap:8px;margin-top:8px"><button class="ghost" id="rdCam" style="flex:1">📷 撮影して追加</button><button class="ghost" id="rdLib" style="flex:1">🖼 写真を追加</button></div>
+    <p class="hint" style="font-size:13px;margin-top:14px">査定の方法</p>
+    <div class="preRow" id="rdPre"></div>
   </div>
   <div class="bbar sbar"><button id="rdGo" style="flex:1">この内容でもう一度査定</button></div>
 </div>
@@ -1268,6 +1276,7 @@ function drawLens() {
     + `<button class="${camCfg.macro ? 'on' : ''}" data-macro="1">🔍 接写</button>`;
   $('#camVideo').style.transform = camCfg.macro ? 'scale(2)' : '';
   const cur = lenses.find((l) => l.id === set.deviceId);
+  setTimeout(placeBox, 0);
   $('#camInfo').textContent = `${set.width && set.height ? Math.max(set.width, set.height) + '×' + Math.min(set.width, set.height) : ''}${camCfg.macro ? '　接写：20cmほど離してピントを合わせると、真ん中を2倍で撮ります' : lenses.length <= 1 ? '　このiPhoneではレンズを切り替えられません' : ''}${cur?.kind[0] === 'auto' ? '　自動：近くは接写に切り替わります' : cur?.kind[0] === 'uw' ? '　超広角：近づいて接写できます' : ''}`;
   setTimeout(placeBox, 200);
 }
@@ -1300,7 +1309,9 @@ const aspRatio = () => (ASPECTS.find((a) => a[0] === camCfg.aspect) || ASPECTS[0
 function placeBox() {
   const v = $('#camVideo'), area = $('#camVw'), box = $('#camBox');
   if ($('#camv').hidden) return;
-  const cw = area.clientWidth, ch = area.clientHeight - 16 - ($('#lensRow').children.length ? 52 : 0);
+  // 説明の文（解像度・接写の案内）は、写真の枠にかぶらないよう枠の下に置き、その高さの分だけ枠を小さくする
+  const info = $('#camInfo'), ih = info.textContent ? info.offsetHeight : 0;
+  const cw = area.clientWidth, ch = area.clientHeight - 8 - ($('#lensRow').children.length ? 52 : 0) - ih;
   const r = aspRatio() || (v.videoWidth ? v.videoWidth / v.videoHeight : 3 / 4);
   let w = cw, h = cw / r;
   if (h > ch) { h = ch; w = ch * r; }
@@ -1511,14 +1522,15 @@ $('#q').addEventListener('input', () => { clearTimeout(qTm); qTm = setTimeout(re
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#q').blur(); }); // 検索を押したらキーボードを閉じる
 $('#qClose').onclick = () => { $('#q').value = ''; $('#qRow').hidden = true; $('#q').blur(); render(); };
 $('#allSel').onclick = () => { const all = [...$('#jobs').querySelectorAll('input[type=checkbox]')]; const on = !all.every((i) => i.checked); all.forEach((i) => { i.checked = on; i.closest('.job').classList.toggle('on', on); }); updDel(); };
-$('#redoSel').onclick = () => {
+$('#redoSel').onclick = async () => {
   const all = [...$('#jobs').querySelectorAll('input:checked')].map((i) => jobs.get(i.dataset.id)).filter((j) => j && (j.state === 'done' || j.state === 'err'));
   const list = all.filter((j) => !j.shared); // PCから送られてきた結果は、PCで再査定する
   if (all.length && !list.length) return toast('PCから送られてきた結果は、PCで再査定してください');
   if (!list.length) return;
   if (!ok) return toast('PCにつながっていません');
-  if (!confirm(`チェックした${list.length}件をもう一度査定しますか？\n（今の査定結果は、新しい結果に置き換わります）`)) return;
-  for (const j of list) { j.state = 'wait'; j.msg = 'もう一度査定します…'; j.error = ''; save(j); try { conn.send({ t: 'redo', id: j.id }); } catch {} }
+  const v = await askPre(list.length);
+  if (v === null) return;
+  for (const j of list) { j.state = 'wait'; j.msg = 'もう一度査定します…'; j.error = ''; j.precise = v; save(j); try { conn.send({ t: 'redo', id: j.id, precise: v }); } catch {} }
   toast(`${list.length}件を再査定します`);
 };
 // 長押しで選択モードにする（押した行を選んだ状態で）
@@ -1667,6 +1679,7 @@ function renderSheet(fresh) {
     if (!ok) return toast('PCにつながっていません');
     $('#rdTx').value = j.extra || '';
     redoJob = j; redoAdd = []; drawRd();
+    rdPre = String(j.precise ?? preDef()); drawRdPre();
     $('#redoSheet').hidden = false;
     $('#rdGo').onclick = async () => {
       if (!ok) return toast('PCにつながっていません');
@@ -1676,11 +1689,26 @@ function renderSheet(fresh) {
       for (let i = 0; i < add.length; i++) conn.send({ t: 'redoImg', id: j.id, i, mime: add[i].type || 'image/jpeg', data: await add[i].arrayBuffer() });
       if (add.length) j.images = j.images.concat(add);
       j.state = 'wait'; j.msg = 'もう一度査定します…'; j.error = ''; save(j);
-      conn.send({ t: 'redo', id: j.id, extra: j.extra, add: add.length });
+      j.precise = rdPre;
+      conn.send({ t: 'redo', id: j.id, extra: j.extra, add: add.length, precise: rdPre });
       redoAdd = []; redoJob = null;
       $('#redoSheet').hidden = true; $('#rdTx').blur();
       renderSheet(true); render(); toast(add.length ? `写真${add.length}枚を足して、もう一度査定します` : 'もう一度査定します');
     };
+  });
+}
+// 再査定の方法（PC設定どおり／通常／精密3回／精密5回）
+let rdPre = '';
+function drawRdPre() { $('#rdPre').innerHTML = PRES.map(([k, t]) => `<button class="pc ${rdPre === k ? 'on' : ''}" data-rp="${k}">${t}</button>`).join(''); }
+$('#rdPre').onclick = (e) => { const b = e.target.closest('[data-rp]'); if (!b) return; rdPre = b.dataset.rp; drawRdPre(); };
+// 一括の再査定で、方法を選ぶ小さな画面（やめる＝null）
+function askPre(n) {
+  return new Promise((res) => {
+    const w = document.createElement('div');
+    w.className = 'preAsk';
+    w.innerHTML = `<div class="pa"><b>チェックした${n}件をもう一度査定します</b><p class="hint">今の査定結果は、新しい結果に置き換わります。査定の方法を選んでください。</p>${PRES.map(([k, t]) => `<button class="${k === '' ? 'ghost' : ''}" data-v="${k}">${t}</button>`).join('')}<button class="ghost" data-v="x">やめる</button></div>`;
+    w.onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b && e.target !== w) return; w.remove(); res(!b || b.dataset.v === 'x' ? null : b.dataset.v); };
+    document.body.appendChild(w);
   });
 }
 $('#rdBack').onclick = () => { $('#redoSheet').hidden = true; $('#rdTx').blur(); redoAdd = []; redoJob = null; };
